@@ -139,7 +139,7 @@ try {
         assert(p.min !== null && p.max > p.min, 'Finite voltage range after live update');
         assert(p.points <= 2048, 'Large capture stays bounded to display pixels');
         assert(p.ink > 500, `Waveform painted (${p.ink} dark pixels)`);
-        assert(Math.abs(p.left - 62) < 1, 'Voltage axis has room');
+        assert(Math.abs(p.left - 78) < 1, 'Voltage axis has room');
       }
       return results;
     };

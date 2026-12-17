@@ -57,6 +57,14 @@ type AnalogTriggerLevelSetFn = unsafe extern "C" fn(i32, f64) -> i32;
 type AnalogTriggerConditionSetFn = unsafe extern "C" fn(i32, i32) -> i32;
 type AnalogTriggerAutoTimeoutSetFn = unsafe extern "C" fn(i32, f64) -> i32;
 type DigitalClockFn = unsafe extern "C" fn(i32, *mut f64) -> i32;
+type DigitalConfigureFn = unsafe extern "C" fn(i32, i32, i32) -> i32;
+type DigitalDividerSetFn = unsafe extern "C" fn(i32, u32) -> i32;
+type DigitalDividerGetFn = unsafe extern "C" fn(i32, *mut u32) -> i32;
+type DigitalSampleFormatSetFn = unsafe extern "C" fn(i32, i32) -> i32;
+type DigitalBufferSizeSetFn = unsafe extern "C" fn(i32, i32) -> i32;
+type DigitalInputOrderSetFn = unsafe extern "C" fn(i32, i32) -> i32;
+type DigitalStatusRecordFn = unsafe extern "C" fn(i32, *mut i32, *mut i32, *mut i32) -> i32;
+type DigitalStatusData2Fn = unsafe extern "C" fn(i32, *mut u16, i32, i32) -> i32;
 
 #[derive(Debug, Serialize, Clone)]
 pub struct Ad3Device {
@@ -126,6 +134,13 @@ pub struct AnalogConfig {
 pub struct AnalogCapture {
     pub sample_rate_hz: f64,
     pub channels: Vec<Vec<f64>>,
+    pub samples_lost: i32,
+    pub samples_corrupt: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct DigitalCapture {
+    pub samples: Vec<u16>,
     pub samples_lost: i32,
     pub samples_corrupt: i32,
 }
@@ -799,6 +814,198 @@ pub fn set_analog_stream_running(running: bool) -> Result<(), String> {
             &errors,
             "FDwfAnalogInConfigure",
         )
+    })
+}
+
+pub fn configure_ad3_digital(
+    requested_rate_hz: f64,
+    buffer_size: i32,
+    bits: i32,
+) -> Result<f64, String> {
+    if !requested_rate_hz.is_finite() || requested_rate_hz <= 0.0 {
+        return Err("digital sample rate must be positive".into());
+    }
+    if buffer_size <= 0 {
+        return Err("digital buffer size must be positive".into());
+    }
+    if !(1..=16).contains(&bits) {
+        return Err(format!(
+            "AD3 reported unsupported digital width: {bits} bits"
+        ));
+    }
+    with_device(|device| unsafe {
+        let errors: Symbol<ErrorTextFn> = device
+            .library
+            .get(b"FDwfGetLastErrorMsg\0")
+            .map_err(symbol_error)?;
+        let clock_info: Symbol<DigitalClockFn> = device
+            .library
+            .get(b"FDwfDigitalInInternalClockInfo\0")
+            .map_err(symbol_error)?;
+        let acquisition_mode: Symbol<AnalogSetModeFn> = device
+            .library
+            .get(b"FDwfDigitalInAcquisitionModeSet\0")
+            .map_err(symbol_error)?;
+        let divider_set: Symbol<DigitalDividerSetFn> = device
+            .library
+            .get(b"FDwfDigitalInDividerSet\0")
+            .map_err(symbol_error)?;
+        let divider_get: Symbol<DigitalDividerGetFn> = device
+            .library
+            .get(b"FDwfDigitalInDividerGet\0")
+            .map_err(symbol_error)?;
+        let sample_format: Symbol<DigitalSampleFormatSetFn> = device
+            .library
+            .get(b"FDwfDigitalInSampleFormatSet\0")
+            .map_err(symbol_error)?;
+        let buffer: Symbol<DigitalBufferSizeSetFn> = device
+            .library
+            .get(b"FDwfDigitalInBufferSizeSet\0")
+            .map_err(symbol_error)?;
+        let input_order: Option<Symbol<DigitalInputOrderSetFn>> =
+            device.library.get(b"FDwfDigitalInInputOrderSet\0").ok();
+        let configure: Symbol<DigitalConfigureFn> = device
+            .library
+            .get(b"FDwfDigitalInConfigure\0")
+            .map_err(symbol_error)?;
+        let mut clock_hz = 0.0;
+        check(
+            clock_info(device.handle, &mut clock_hz),
+            &errors,
+            "FDwfDigitalInInternalClockInfo",
+        )?;
+        if !clock_hz.is_finite() || clock_hz <= 0.0 {
+            return Err("AD3 returned an invalid digital input clock".into());
+        }
+        let divider_f = (clock_hz / requested_rate_hz).ceil().max(1.0);
+        if divider_f > u32::MAX as f64 {
+            return Err("digital sample rate is below the AD3 divider range".into());
+        }
+        let divider = divider_f as u32;
+        check(
+            acquisition_mode(device.handle, 3),
+            &errors,
+            "FDwfDigitalInAcquisitionModeSet",
+        )?;
+        check(
+            divider_set(device.handle, divider),
+            &errors,
+            "FDwfDigitalInDividerSet",
+        )?;
+        check(
+            sample_format(device.handle, 16),
+            &errors,
+            "FDwfDigitalInSampleFormatSet",
+        )?;
+        check(
+            buffer(device.handle, buffer_size),
+            &errors,
+            "FDwfDigitalInBufferSizeSet",
+        )?;
+        if let Some(input_order) = input_order {
+            // AD3 ignores this setting; zero keeps the SDK's native DIO order.
+            check(
+                input_order(device.handle, 0),
+                &errors,
+                "FDwfDigitalInInputOrderSet",
+            )?;
+        }
+        check(
+            configure(device.handle, 1, 0),
+            &errors,
+            "FDwfDigitalInConfigure",
+        )?;
+        let mut applied_divider = 0;
+        check(
+            divider_get(device.handle, &mut applied_divider),
+            &errors,
+            "FDwfDigitalInDividerGet",
+        )?;
+        if applied_divider == 0 {
+            return Err("AD3 returned an invalid digital divider".into());
+        }
+        Ok(clock_hz / applied_divider as f64)
+    })
+}
+
+pub fn set_digital_stream_running(running: bool) -> Result<(), String> {
+    with_device(|device| unsafe {
+        let errors: Symbol<ErrorTextFn> = device
+            .library
+            .get(b"FDwfGetLastErrorMsg\0")
+            .map_err(symbol_error)?;
+        let configure: Symbol<DigitalConfigureFn> = device
+            .library
+            .get(b"FDwfDigitalInConfigure\0")
+            .map_err(symbol_error)?;
+        check(
+            configure(device.handle, 0, i32::from(running)),
+            &errors,
+            "FDwfDigitalInConfigure",
+        )
+    })
+}
+
+pub fn read_digital_stream(
+    buffer: &mut Vec<u16>,
+    max_samples: usize,
+) -> Result<DigitalCapture, String> {
+    with_device(|device| unsafe {
+        let errors: Symbol<ErrorTextFn> = device
+            .library
+            .get(b"FDwfGetLastErrorMsg\0")
+            .map_err(symbol_error)?;
+        let status: Symbol<StatusFn> = device
+            .library
+            .get(b"FDwfDigitalInStatus\0")
+            .map_err(symbol_error)?;
+        let record: Symbol<DigitalStatusRecordFn> = device
+            .library
+            .get(b"FDwfDigitalInStatusRecord\0")
+            .map_err(symbol_error)?;
+        let data: Symbol<DigitalStatusData2Fn> = device
+            .library
+            .get(b"FDwfDigitalInStatusData2\0")
+            .map_err(symbol_error)?;
+        let mut state = 0;
+        check(
+            status(device.handle, 1, &mut state),
+            &errors,
+            "FDwfDigitalInStatus",
+        )?;
+        let (mut available, mut lost, mut corrupt) = (0, 0, 0);
+        check(
+            record(device.handle, &mut available, &mut lost, &mut corrupt),
+            &errors,
+            "FDwfDigitalInStatusRecord",
+        )?;
+        if !(0..=2_000_000).contains(&available) {
+            return Err("Invalid digital streaming sample count returned by AD3".into());
+        }
+        let count = (available as usize).min(max_samples) as i32;
+        let first_sample = available - count;
+        buffer.clear();
+        buffer.resize(count as usize, 0);
+        if count > 0 {
+            check(
+                data(
+                    device.handle,
+                    buffer.as_mut_ptr(),
+                    first_sample,
+                    count.saturating_mul(2),
+                ),
+                &errors,
+                "FDwfDigitalInStatusData2",
+            )?;
+        }
+        if state == DWF_STATE_DONE && available == 0 {
+            return Err("AD3 unexpectedly ended the continuous digital stream".into());
+        }
+        Ok(DigitalCapture {
+            samples: std::mem::take(buffer),
+            samples_lost: lost.max(0),
+            samples_corrupt: corrupt.max(0),
+        })
     })
 }
 

@@ -4,7 +4,7 @@ This file is the compact repository contract. Read it before editing. Keep it cu
 
 ## Goal
 
-Maintain a small, readable Windows Tauri app that captures two Analog Discovery 3 analog channels, displays them as oscilloscope traces, and decodes protocols from sampled data.
+Maintain a small, readable Windows Tauri app that captures two Analog Discovery 3 analog channels or its sixteen digital inputs, displays them as oscilloscope/logic traces, and decodes protocols from sampled data.
 
 ## Source map
 
@@ -21,8 +21,8 @@ The normal data path is `dwf.rs → stream.rs → Tauri commands → App.tsx →
 
 ## Contracts to preserve
 
-- A1 and A2 are the only acquisition channels.
-- Rust uses hertz, seconds, and volts consistently across command payloads and JSON files.
+- Analog mode uses A1 and A2; digital mode uses D0 through D15.
+- Rust uses hertz and seconds consistently; analog samples are volts and digital samples are packed logic bits.
 - `stream.rs` keeps a bounded rolling window but logs the full run until Stop.
 - Lost or corrupt input must remain visible in integrity counters and must not be interpolated into the display.
 - Tauri command names and serialized field names are part of the frontend/backend API.

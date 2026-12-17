@@ -56,4 +56,13 @@ export const BIT_RATES = [1200, 2400, 4800, 9600, 19200, 31250, 38400, 57600, 11
 export const THRESHOLDS = [-1, 0, 0.5, 0.9, 1, 1.2, 1.65, 2.5, 3.3, 5].map(value => ({ value: String(value), label: `${value} V` }));
 export const VOLTAGE_SCALES = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10].map(value => ({ value: String(value), label: value < 1 ? `${value * 1000} mV/div` : `${value} V/div` }));
 export const SAMPLE_RATES = [0.01, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 125].map(value => ({ value: String(value), label: value < 1 ? `${value * 1000} kS/s` : `${value} MS/s` }));
-export const WINDOW_LENGTHS = [0.1, 0.5, 1, 5, 10, 25, 50, 100, 250, 500, 1000, 2000].map(value => ({ value: String(value), label: value < 1000 ? `${value} ms` : `${value / 1000} s` }));
+export function windowLabel(value: number) {
+  if (value < 0.001) return `${value * 1e6} ns`;
+  if (value < 1) return `${value * 1000} µs`;
+  if (value < 1000) return `${value} ms`;
+  return `${value / 1000} s`;
+}
+
+// Values are milliseconds. The short presets keep high-rate captures inside a
+// useful number of raw samples while the Rust side still enforces its minimum.
+export const WINDOW_LENGTHS = [0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10, 25, 50, 100, 250, 500, 1000, 2000].map(value => ({ value: String(value), label: windowLabel(value) }));
